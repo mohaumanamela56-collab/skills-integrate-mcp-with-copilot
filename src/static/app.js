@@ -3,6 +3,34 @@ document.addEventListener("DOMContentLoaded", () => {
   const activitySelect = document.getElementById("activity");
   const signupForm = document.getElementById("signup-form");
   const messageDiv = document.getElementById("message");
+  const signupContainer = document.getElementById("signup-container");
+  const userMenuButton = document.getElementById("user-menu-button");
+  const loginModal = document.getElementById("login-modal");
+  const closeLoginButton = document.getElementById("close-login");
+  const loginForm = document.getElementById("login-form");
+  const logoutButton = document.getElementById("logout-button");
+  const loginMessage = document.getElementById("login-message");
+  let isAdmin = false;
+
+  async function checkAdminStatus() {
+    try {
+      const response = await fetch("/auth/status", { credentials: "same-origin" });
+      const result = await response.json();
+      isAdmin = result.authenticated === true;
+    } catch (error) {
+      isAdmin = false;
+    }
+
+    signupContainer.classList.toggle("hidden", !isAdmin);
+    userMenuButton.classList.toggle("logged-in", isAdmin);
+    userMenuButton.setAttribute(
+      "aria-label",
+      isAdmin ? "Teacher menu" : "Open teacher login"
+    );
+    loginForm.classList.toggle("hidden", isAdmin);
+    logoutButton.classList.toggle("hidden", !isAdmin);
+    fetchActivities();
+  }
 
   // Function to fetch activities from API
   async function fetchActivities() {
@@ -30,7 +58,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 ${details.participants
                   .map(
                     (email) =>
-                      `<li><span class="participant-email">${email}</span><button class="delete-btn" data-activity="${name}" data-email="${email}">❌</button></li>`
+                      `<li><span class="participant-email">${email}</span>${isAdmin ? `<button class="delete-btn" data-activity="${name}" data-email="${email}" aria-label="Unregister ${email}">❌</button>` : ""}</li>`
                   )
                   .join("")}
               </ul>
@@ -155,6 +183,67 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
 
+  userMenuButton.addEventListener("click", () => {
+    loginModal.classList.remove("hidden");
+  });
+
+  closeLoginButton.addEventListener("click", () => {
+    loginModal.classList.add("hidden");
+  });
+
+  loginModal.addEventListener("click", (event) => {
+    if (event.target === loginModal) {
+      loginModal.classList.add("hidden");
+    }
+  });
+
+  loginForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const username = document.getElementById("username").value;
+    const password = document.getElementById("password").value;
+
+    try {
+      const response = await fetch("/login", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username, password }),
+      });
+      const result = await response.json();
+
+      if (response.ok) {
+        loginMessage.textContent = result.message;
+        loginMessage.className = "success";
+        loginForm.reset();
+        await checkAdminStatus();
+      } else {
+        loginMessage.textContent = result.detail || "Login failed";
+        loginMessage.className = "error";
+      }
+    } catch (error) {
+      loginMessage.textContent = "Failed to connect to the server";
+      loginMessage.className = "error";
+    }
+
+    loginMessage.classList.remove("hidden");
+  });
+
+  logoutButton.addEventListener("click", async () => {
+    try {
+      await fetch("/logout", {
+        method: "POST",
+        credentials: "same-origin",
+      });
+      await checkAdminStatus();
+      loginMessage.classList.add("hidden");
+      loginModal.classList.add("hidden");
+    } catch (error) {
+      loginMessage.textContent = "Failed to log out";
+      loginMessage.className = "error";
+      loginMessage.classList.remove("hidden");
+    }
+  });
+
   // Initialize app
-  fetchActivities();
+  checkAdminStatus();
 });

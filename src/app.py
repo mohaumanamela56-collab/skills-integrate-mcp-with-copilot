@@ -5,11 +5,13 @@ A super simple FastAPI application that allows students to view and sign up
 for extracurricular activities at Mergington High School.
 """
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Cookie, FastAPI, HTTPException, Request, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import RedirectResponse
+import json
 import os
 from pathlib import Path
+import secrets
 
 app = FastAPI(title="Mergington High School API",
               description="API for viewing and signing up for extracurricular activities")
@@ -18,6 +20,25 @@ app = FastAPI(title="Mergington High School API",
 current_dir = Path(__file__).parent
 app.mount("/static", StaticFiles(directory=os.path.join(Path(__file__).parent,
           "static")), name="static")
+
+teachers_file = Path(__file__).parent / "teachers.json"
+active_sessions = set()
+SESSION_COOKIE = "admin_session"
+
+
+def load_teachers():
+    with open(teachers_file, "r", encoding="utf-8") as file:
+        data = json.load(file)
+    return data.get("teachers", {})
+
+
+def is_authenticated(session_token: str | None) -> bool:
+    return session_token is not None and session_token in active_sessions
+
+
+def require_teacher(session_token: str | None):
+    if not is_authenticated(session_token):
+        raise HTTPException(status_code=401, detail="Teacher login required")
 
 # In-memory activity database
 activities = {
@@ -88,8 +109,59 @@ def get_activities():
     return activities
 
 
+@app.post("/login")
+async def login(request: Request, response: Response):
+    username = request.query_params.get("username")
+    password = request.query_params.get("password")
+
+    content_type = request.headers.get("content-type", "")
+    if "application/json" in content_type:
+        body = await request.json()
+        username = body.get("username", username)
+        password = body.get("password", password)
+
+    teachers = load_teachers()
+    if username not in teachers or teachers[username] != password:
+        raise HTTPException(status_code=401, detail="Invalid username or password")
+
+    session_token = secrets.token_urlsafe(32)
+    active_sessions.add(session_token)
+    response.set_cookie(
+        key=SESSION_COOKIE,
+        value=session_token,
+        httponly=True,
+        samesite="lax",
+    )
+    return {"message": "Logged in successfully", "username": username}
+
+
+@app.post("/logout")
+def logout(response: Response, session_token: str | None = Cookie(default=None, alias=SESSION_COOKIE)):
+    if session_token:
+        active_sessions.discard(session_token)
+    response.delete_cookie(SESSION_COOKIE)
+    return {"message": "Logged out successfully"}
+
+
+@app.get("/auth/status")
+def auth_status(session_token: str | None = Cookie(default=None, alias=SESSION_COOKIE)):
+    if not is_authenticated(session_token):
+        return {"authenticated": False}
+    return {"authenticated": True}
+
+
+@app.get("/auth-status")
+def auth_status_alias(session_token: str | None = Cookie(default=None, alias=SESSION_COOKIE)):
+    return auth_status(session_token)
+
+
 @app.post("/activities/{activity_name}/signup")
-def signup_for_activity(activity_name: str, email: str):
+def signup_for_activity(
+    activity_name: str,
+    email: str,
+    session_token: str | None = Cookie(default=None, alias=SESSION_COOKIE),
+):
+    require_teacher(session_token)
     """Sign up a student for an activity"""
     # Validate activity exists
     if activity_name not in activities:
@@ -111,7 +183,12 @@ def signup_for_activity(activity_name: str, email: str):
 
 
 @app.delete("/activities/{activity_name}/unregister")
-def unregister_from_activity(activity_name: str, email: str):
+def unregister_from_activity(
+    activity_name: str,
+    email: str,
+    session_token: str | None = Cookie(default=None, alias=SESSION_COOKIE),
+):
+    require_teacher(session_token)
     """Unregister a student from an activity"""
     # Validate activity exists
     if activity_name not in activities:
